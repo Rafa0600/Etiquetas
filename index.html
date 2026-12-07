@@ -1347,7 +1347,8 @@ async function guardarCaso(){
   $('caso-status').textContent = 'Guardando…';
   $('caso-status').style.color = 'var(--ink-3)';
   try{
-    const r = await fetch(FLEX_URL+'?'+params.toString());
+    const r = await fetch(FLEX_URL+'?'+params.toString(), { headers:{'X-Clave-Stock':claveGet()} });
+    if(r.status===401){ cerrarCargarCaso(); pedirClave('La clave guardada ya no sirve. Ingresala de nuevo.'); throw new Error('clave'); }
     const data = await r.json();
     const casoId = data && data.record && data.record.id;
     if(casoId || (data && data.ok)){
