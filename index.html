@@ -962,9 +962,10 @@ async function agendaFetch(action, opts={}){
   const url = new URL(AGENDA_URL);
   url.searchParams.set('action', action);
   if(opts.params) Object.entries(opts.params).forEach(([k,v])=>url.searchParams.set(k,v));
-  const fetchOpts = { method: opts.body ? 'POST' : 'GET', headers:{'Content-Type':'application/json'} };
+  const fetchOpts = { method: opts.body ? 'POST' : 'GET', headers:{'Content-Type':'application/json','X-Clave-Stock':claveGet()} };
   if(opts.body) fetchOpts.body = JSON.stringify(opts.body);
   const r = await fetch(url, fetchOpts);
+  if(r.status===401){ pedirClave('La clave guardada ya no sirve. Ingresala de nuevo.'); throw new Error('clave'); }
   return r.json();
 }
 
@@ -1201,6 +1202,7 @@ async function loginCheck(){
     if(!r.ok) throw new Error('el servidor respondió '+r.status);
     try{ localStorage.setItem(LS_CLAVE, v); }catch(e){}
     $('login-ov').style.display='none';
+    cargarContactos();
     setTimeout(()=>$('i-nombre').focus(),100);
   }catch(e){
     $('login-err').textContent = '⚠️ No se pudo probar: '+e.message;
@@ -1387,7 +1389,7 @@ window.addEventListener('DOMContentLoaded', async ()=>{
   $('i-fecha').value = ymdHoy();
   $('caso-fecha').addEventListener('input', actualizarVenc);
   try{ const d=JSON.parse(localStorage.getItem('_mk_etq_draft')||'null'); if(d) setDatos(d); }catch(e){}
-  await cargarContactos();
+  if(!loginNeeded()) await cargarContactos();
   actualizar();
   if(!loginNeeded() && !$('i-nombre').value) $('i-nombre').focus();
 });
