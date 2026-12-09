@@ -1420,8 +1420,8 @@ async function guardarCaso(){
 function autoAviso(estado, msg, extra){
   const id = (location.search.match(/[?&]id=([A-Za-z0-9_-]+)/)||[])[1] || '';
   try{ window.postMessage({ mikraAuto: Object.assign({ id, paso:'etiqueta', estado, msg }, extra||{}) }, '*'); }catch(e){}
-  if(estado!=='trabajando') tnEstado(estado, { msg, caso: extra && extra.caso, fecha: $('i-fecha').value });
-  document.title = (estado==='ok'?'✅ ':estado==='error'?'⚠️ ':'⏳ ') + msg;
+  if(estado!=='trabajando' && estado!=='ya') tnEstado(estado, { msg, caso: extra && extra.caso, fecha: $('i-fecha').value });
+  document.title = (estado==='ok'?'✅ ':estado==='error'?'⚠️ ':estado==='ya'?'':'⏳ ') + msg;
   let b = $('autoTnBox');
   if(!b){
     b = document.createElement('div'); b.id='autoTnBox';
@@ -1449,6 +1449,10 @@ async function autoTN(){
     if(!$('i-nombre').value.trim()){ autoAviso('error','El pedido no tiene nombre de destinatario'); return; }
     // 1) caso en MikraFlex con el total que pagó (si un intento anterior ya lo creó, se usa ese: nunca dos casos)
     let casoId = String(obj.caso||'').replace(/[^0-9A-Za-z-]/g,'');
+    // Blindaje propio (aunque la abra un botón viejo): la nube manda
+    const recTN = await tnLeer(), eTN = recTN.etiqueta || {};
+    if(eTN.estado==='ok'){ autoAviso('ya','🚫 La etiqueta del pedido '+_tnNum+' YA se imprimió'+(eTN.caso?' (caso '+eTN.caso+')':'')+'. No se repite ni se crea otro caso.'); return; }
+    if(!casoId && eTN.caso) casoId = String(eTN.caso).replace(/[^0-9A-Za-z-]/g,'');   // ya hay caso: se usa ese
     if(!casoId){
     autoAviso('trabajando','Creando el caso en MikraFlex…');
     const { zona, dir } = _zonaDir(getDatos());
