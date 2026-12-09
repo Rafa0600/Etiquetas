@@ -1407,7 +1407,9 @@ async function autoTN(){
     const obj = JSON.parse(decodeURIComponent(m[1]));
     if(!claveGet()){ autoAviso('error','Falta la clave en la página de Etiquetas: abrila una vez y poné la clave del stock', { clave:true }); return; }
     // datos → etiqueta de ENTREGA, fecha de hoy, sin urgente
-    TIPO='ENTREGA'; URGENTE=false; SIN_FECHA=false; $('i-fecha').value = ymdHoy();
+    // fecha del envío: la decide el botón de Tienda Nube (fin de semana → lunes, tarde → próximo día hábil)
+    const fEnv = /^[0-9]{4}-[0-9]{2}-[0-9]{2}$/.test(obj.fecha||'') ? obj.fecha : ymdHoy();
+    TIPO='ENTREGA'; URGENTE=false; SIN_FECHA=false; $('i-fecha').value = fEnv;
     ['caso','notas','entre'].forEach(k=>{ const el=$('i-'+k); if(el) el.value=''; });
     const datos = parseTN(obj); datos.caso=''; datos.notas=''; datos.urgente=false;
     setDatos(datos);
@@ -1416,7 +1418,7 @@ async function autoTN(){
     autoAviso('trabajando','Creando el caso en MikraFlex…');
     const { zona, dir } = _zonaDir(getDatos());
     const r = await _flexAddCaso({ comprador: $('i-nombre').value.trim(), zona: [zona, dir].filter(Boolean).join(' · '),
-      tipo:'entrega', valor: Math.round(Number(obj.valor)||0), fechaEstimada: _fmtDMY(_addHabiles(new Date(), 2)),
+      tipo:'entrega', valor: Math.round(Number(obj.valor)||0), fechaEstimada: _fmtDMY(_addHabiles(new Date(fEnv+'T12:00:00'), 2)),
       notas: obj.numeroPedido ? 'Tienda Nube #'+obj.numeroPedido : '' });
     if(r.status===401){ try{ localStorage.removeItem(LS_CLAVE); }catch(e){} autoAviso('error','La clave guardada en Etiquetas no sirve: abrila y poné la clave del stock de nuevo', { clave:true }); return; }
     const data = await r.json();
