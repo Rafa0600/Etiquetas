@@ -566,7 +566,10 @@
 const AGENDA_URL = 'https://mikra-agenda.rafaelassir.workers.dev';
 const FLEX_URL = 'https://mikra-reclamos-api.rafaelassir.workers.dev';
 const PRINT_URL = 'https://mikra-print.rafaelassir.workers.dev';
-const LS_CLAVE = 'mikra_clave_stock';   // la misma clave que piden Pedidos / Control de Stock
+const LS_CLAVE = 'mikra_clave_stock';
+// ⚡ Modo automático: lo abre escondido el botón "⚡ Todo" de Tienda Nube (?auto=1#tn=…):
+// carga los datos, crea el caso en MikraFlex con el total pagado, imprime en la oficina y avisa al botón.
+const AUTO_TN = /[?&]auto=1(?:&|$)/.test(location.search);   // la misma clave que piden Pedidos / Control de Stock
 let CASO_TIPO = 'entrega';
 let TIPO='ENTREGA';
 let URGENTE=false;
@@ -737,7 +740,7 @@ function actualizar(){
   // QR de WhatsApp con mensaje pre-armado según tipo
   renderQR(waUrl(tel, TIPO));
 
-  try{ localStorage.setItem('_mk_etq_draft', JSON.stringify(getDatos())); }catch(e){}
+  if(!AUTO_TN){ try{ localStorage.setItem('_mk_etq_draft', JSON.stringify(getDatos())); }catch(e){} }
 }
 
 function esc(s){ return String(s==null?'':s).replace(/[&<>"]/g, c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c])); }
@@ -1306,13 +1309,17 @@ function actualizarVenc(){
   $('caso-venc').textContent = _fmtDMY(venc);
 }
 
-function abrirCargarCaso(){
-  const d = getDatos();
+function _zonaDir(d){
   // Zona: region + barrio (si hay)
   const zona = [d.region, d.barrio].filter(Boolean).join(' - ') || d.region || '';
   // Dirección: calle + nro (+ piso si hay)
   let dir = [d.calle, d.nro].filter(Boolean).join(' ');
   if(d.piso) dir += ' ('+d.piso+')';
+  return { zona, dir };
+}
+function abrirCargarCaso(){
+  const d = getDatos();
+  const { zona, dir } = _zonaDir(d);
   $('caso-zona').value = zona;
   $('caso-dir').value = dir;
   $('caso-comprador').value = d.nombre || '';
@@ -1326,6 +1333,14 @@ function abrirCargarCaso(){
 }
 function cerrarCargarCaso(){ $('ovCaso').classList.remove('on'); _imprimirDespuesDeCaso = false; }
 
+function _flexAddCaso({ comprador, zona, tipo, valor, fechaEstimada, orderId, notas }){
+  const params = new URLSearchParams({
+    action:'add_reclamo',
+    shippingId: 'MAN-'+Date.now(), orderId: orderId||'', comprador, zona, cuenta:'',
+    tipo, valor: String(valor||0), fechaEstimada, notas: notas||''
+  });
+  return fetch(FLEX_URL+'?'+params.toString(), { headers:{'X-Clave-Stock':claveGet()} });
+}
 async function guardarCaso(){
   const zonaBase = $('caso-zona').value.trim();
   const dir = $('caso-dir').value.trim();
@@ -1336,18 +1351,11 @@ async function guardarCaso(){
   const fechaEstimada = _fmtDMY(_addHabiles(fechaBase, 2));
   // Unir zona + dirección en un solo campo `zona` (así se ve en la vista prominente de flex)
   const zona = [zonaBase, dir].filter(Boolean).join(' · ');
-  const shippingId = 'MAN-'+Date.now();
-
-  const params = new URLSearchParams({
-    action:'add_reclamo',
-    shippingId, orderId:'', comprador, zona, cuenta:'',
-    tipo: CASO_TIPO, valor: String(valor), fechaEstimada, notas:''
-  });
 
   $('caso-status').textContent = 'Guardando…';
   $('caso-status').style.color = 'var(--ink-3)';
   try{
-    const r = await fetch(FLEX_URL+'?'+params.toString(), { headers:{'X-Clave-Stock':claveGet()} });
+    const r = await _flexAddCaso({ comprador, zona, tipo: CASO_TIPO, valor, fechaEstimada });
     if(r.status===401){ cerrarCargarCaso(); pedirClave('La clave guardada ya no sirve. Ingresala de nuevo.'); throw new Error('clave'); }
     const data = await r.json();
     const casoId = data && data.record && data.record.id;
@@ -1377,10 +1385,68 @@ async function guardarCaso(){
   }
 }
 
+/* ══════════ ⚡ Modo automático (botón "⚡ Todo" de Tienda Nube) ══════════ */
+function autoAviso(estado, msg, extra){
+  const id = (location.search.match(/[?&]id=([A-Za-z0-9_-]+)/)||[])[1] || '';
+  try{ window.postMessage({ mikraAuto: Object.assign({ id, paso:'etiqueta', estado, msg }, extra||{}) }, '*'); }catch(e){}
+  document.title = (estado==='ok'?'✅ ':estado==='error'?'⚠️ ':'⏳ ') + msg;
+  let b = $('autoTnBox');
+  if(!b){
+    b = document.createElement('div'); b.id='autoTnBox';
+    b.style.cssText='position:fixed;inset:0;z-index:2147483000;background:rgba(10,14,24,.94);color:#fff;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px;padding:24px;text-align:center;font:700 22px system-ui,sans-serif';
+    document.body.appendChild(b);
+  }
+  b.innerHTML = '<div style="font-size:15px;opacity:.7">⚡ Etiqueta de Tienda Nube (automático)</div><div>'+esc(msg)+'</div>'+
+    (estado==='error' ? '<div style="font-size:14px;opacity:.75;font-weight:600">Podés cerrar esta pestaña cuando lo veas.</div>' : '');
+}
+async function autoTN(){
+  try{
+    const m = location.hash.match(/tn=([^&]+)/);
+    history.replaceState(null,'',location.pathname+location.search);   // un refresh no repite nada
+    if(!m){ autoAviso('error','No llegaron los datos del pedido'); return; }
+    const obj = JSON.parse(decodeURIComponent(m[1]));
+    if(!claveGet()){ autoAviso('error','Falta la clave en la página de Etiquetas: abrila una vez y poné la clave del stock', { clave:true }); return; }
+    // datos → etiqueta de ENTREGA, fecha de hoy, sin urgente
+    TIPO='ENTREGA'; URGENTE=false; SIN_FECHA=false; $('i-fecha').value = ymdHoy();
+    ['caso','notas','entre'].forEach(k=>{ const el=$('i-'+k); if(el) el.value=''; });
+    const datos = parseTN(obj); datos.caso=''; datos.notas=''; datos.urgente=false;
+    setDatos(datos);
+    if(!$('i-nombre').value.trim()){ autoAviso('error','El pedido no tiene nombre de destinatario'); return; }
+    // 1) caso en MikraFlex con el total que pagó
+    autoAviso('trabajando','Creando el caso en MikraFlex…');
+    const { zona, dir } = _zonaDir(getDatos());
+    const r = await _flexAddCaso({ comprador: $('i-nombre').value.trim(), zona: [zona, dir].filter(Boolean).join(' · '),
+      tipo:'entrega', valor: Math.round(Number(obj.valor)||0), fechaEstimada: _fmtDMY(_addHabiles(new Date(), 2)),
+      notas: obj.numeroPedido ? 'Tienda Nube #'+obj.numeroPedido : '' });
+    if(r.status===401){ try{ localStorage.removeItem(LS_CLAVE); }catch(e){} autoAviso('error','La clave guardada en Etiquetas no sirve: abrila y poné la clave del stock de nuevo', { clave:true }); return; }
+    const data = await r.json();
+    const casoId = data && data.record && data.record.id;
+    if(!casoId) throw new Error('MikraFlex no creó el caso'+(data && data.error ? ': '+data.error : ''));
+    $('i-caso').value = String(casoId).replace(/^#/,''); actualizar();
+    // 2) etiqueta a la etiquetera grande de la oficina
+    autoAviso('trabajando','Caso #'+casoId+' creado · mandando la etiqueta…', { caso: casoId });
+    await new Promise(res=>setTimeout(res,300));   // que se dibuje el QR / número
+    const rj = await printFetch('/job', { method:'POST', body: JSON.stringify({
+      html: htmlEtiqueta(), title: 'Etiqueta entrega: '+$('i-nombre').value.trim(), target:'grande', copies:1 }) });
+    const d = await rj.json();
+    if(!d.id) throw new Error('no se pudo mandar la etiqueta: '+(d.error||rj.status));
+    if(!d.agentOnline){ autoAviso('error','Caso #'+casoId+' creado · etiqueta en cola: la PC de la oficina está desconectada', { caso: casoId }); return; }
+    for(let i=0;i<25;i++){
+      await new Promise(res=>setTimeout(res,2000));
+      try{
+        const j = await (await printFetch('/job?id='+encodeURIComponent(d.id))).json();
+        if(j.status==='printed'||j.status==='done'){ autoAviso('ok','Etiqueta impresa · caso #'+casoId, { caso: casoId }); return; }
+        if(j.status==='offline'||j.status==='error'){ autoAviso('error','Caso #'+casoId+' creado, pero la etiquetera grande no imprimió'+(j.error?': '+j.error:''), { caso: casoId }); return; }
+      }catch(e){}
+    }
+    autoAviso('error','Caso #'+casoId+' creado · la etiqueta se mandó pero la oficina no confirmó', { caso: casoId });
+  }catch(e){ autoAviso('error','Error con la etiqueta: '+(e && e.message || e)); }
+}
+
 /* ══════════ Init ══════════ */
 window.addEventListener('DOMContentLoaded', async ()=>{
   // Login gate
-  if(loginNeeded()){
+  if(loginNeeded() && !AUTO_TN){
     $('login-ov').style.display='flex';
     setTimeout(()=>$('login-code').focus(),100);
   } else {
@@ -1389,6 +1455,7 @@ window.addEventListener('DOMContentLoaded', async ()=>{
 
   $('i-fecha').value = ymdHoy();
   $('caso-fecha').addEventListener('input', actualizarVenc);
+  if(AUTO_TN){ autoTN(); return; }
   try{ const d=JSON.parse(localStorage.getItem('_mk_etq_draft')||'null'); if(d) setDatos(d); }catch(e){}
   if(!loginNeeded()) await cargarContactos();
   actualizar();
